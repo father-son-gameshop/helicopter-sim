@@ -1,5 +1,7 @@
 # Helicopter Sim
 
+**▶ [Play now](https://father-son-gameshop.github.io/helicopter-sim/)**
+
 *A game from [Father & Son Game Shop](https://github.com/father-son-gameshop).*
 
 A small 3D helicopter flying game in the browser: lift off, fly between buildings and land softly on the pads,
