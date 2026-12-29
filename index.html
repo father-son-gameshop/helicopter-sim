@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Helicopter Sim</title>
+<style>
+  body { margin: 0; overflow: hidden; font: 15px/1.5 ui-monospace, Menlo, monospace; color: #fff; }
+  div { position: fixed; background: #0009; padding: 8px 12px; border-radius: 6px; white-space: pre; }
+  #hud { top: 10px; left: 10px; }
+  #help { bottom: 10px; left: 10px; }
+  #msg { top: 18%; left: 50%; transform: translateX(-50%); font-size: 20px; }
+  #msg:empty { display: none; }
+</style>
+<div id="hud"></div>
+<div id="msg"></div>
+<div id="help">W / S  collective up / down (hover near 50%)
+Arrows  cyclic: tilt to move
+A / D   pedals: turn
+C camera    R restart</div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js"></script>
+<script src="sim.js"></script>
+<script>
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x8ec5ee);
+scene.fog = new THREE.Fog(0x8ec5ee, 200, 900);
+const camera = new THREE.PerspectiveCamera(65, 1, 0.1, 2000);
+const resize = () => {
+  renderer.setSize(innerWidth, innerHeight);
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+};
+addEventListener('resize', resize);
+resize();
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0x556644, 0.9));
+const sun = new THREE.DirectionalLight(0xffffff, 0.6);
+sun.position.set(100, 200, 50);
+scene.add(sun);
+
+const mesh = (geo, color, x = 0, y = 0, z = 0, parent = scene) => {
+  const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color }));
+  m.position.set(x, y, z);
+  parent.add(m);
+  return m;
+};
+const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+
+mesh(new THREE.PlaneGeometry(4000, 4000), 0x4f8a45).rotation.x = -Math.PI / 2;
+const grid = new THREE.GridHelper(2000, 100, 0x3f7037, 0x3f7037);
+grid.position.y = 0.05;
+scene.add(grid);
+for (const b of BUILDINGS) mesh(box(b.w, b.h, b.w), 0x9a9aa6, b.x, b.h / 2, b.z);
+const pads = PADS.map(p => mesh(new THREE.CylinderGeometry(9, 9, 0.2, 32), 0x555555, p.x, p.h + 0.1, p.z));
+const beacon = mesh(new THREE.CylinderGeometry(1, 1, 200, 8), 0xffdd33);
+beacon.material.transparent = true;
+beacon.material.opacity = 0.35;
+
+const heli = new THREE.Group();
+heli.rotation.order = 'YXZ';
+scene.add(heli);
+const body = new THREE.Group();
+heli.add(body);
+mesh(box(1.8, 1.6, 3.2), 0xd9362b, 0, 1.4, 0, body);
+mesh(box(1.6, 0.8, 0.9), 0x223344, 0, 1.6, -1.8, body);
+mesh(box(0.35, 0.35, 4), 0xd9362b, 0, 1.7, 3.4, body);
+mesh(box(0.1, 1.2, 0.6), 0xeeeeee, 0, 2.1, 5.2, body);
+for (const x of [-0.9, 0.9]) mesh(box(0.15, 0.15, 3.4), 0x222222, x, 0.1, 0, body);
+const rotor = new THREE.Group();
+rotor.position.y = 2.45;
+heli.add(rotor);
+mesh(box(8, 0.08, 0.3), 0x222222, 0, 0, 0, rotor);
+mesh(box(0.3, 0.08, 8), 0x222222, 0, 0, 0, rotor);
+
+const keys = new Set();
+let state = newState(), cockpit = false;
+addEventListener('keydown', e => {
+  if (e.code.startsWith('Arrow')) e.preventDefault();
+  if (e.code === 'KeyR') state = newState();
+  if (e.code === 'KeyC') cockpit = !cockpit;
+  keys.add(e.code);
+});
+addEventListener('keyup', e => keys.delete(e.code));
+addEventListener('blur', () => keys.clear());
+const axis = (pos, neg) => keys.has(pos) - keys.has(neg);
+
+const hud = document.getElementById('hud'), msg = document.getElementById('msg');
+let last = performance.now();
+renderer.setAnimationLoop(now => {
+  const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
+  last = now;
+  step(state, {
+    lift: axis('KeyW', 'KeyS'),
+    pitch: axis('ArrowUp', 'ArrowDown'),
+    roll: axis('ArrowRight', 'ArrowLeft'),
+    yaw: axis('KeyD', 'KeyA'),
+  }, dt);
+
+  heli.position.set(state.x, state.y, state.z);
+  heli.rotation.set(state.pitch, state.yaw, state.roll);
+  rotor.rotation.y += state.crashed ? 0 : (8 + state.collective * 30) * dt;
+  body.visible = !cockpit;
+  rotor.visible = !cockpit;
+
+  const fx = -Math.sin(state.yaw), fz = -Math.cos(state.yaw);
+  if (cockpit) {
+    camera.position.set(state.x + fx, state.y + 2, state.z + fz);
+    camera.rotation.set(state.pitch - 0.12, state.yaw, state.roll, 'YXZ');
+  } else {
+    camera.position.set(state.x - fx * 16, state.y + 7, state.z - fz * 16);
+    camera.lookAt(state.x + fx * 6, state.y + 1, state.z + fz * 6);
+  }
+
+  const pad = PADS[state.target];
+  pads.forEach((m, i) => m.material.color.set(i === state.target ? 0xffaa00 : 0x555555));
+  beacon.visible = !!pad;
+  let target = 'all pads done';
+  if (pad) {
+    beacon.position.set(pad.x, pad.h + 100, pad.z);
+    const dx = pad.x - state.x, dz = pad.z - state.z;
+    const rel = Math.atan2(dx * -fz + dz * fx, dx * fx + dz * fz) * 180 / Math.PI;
+    target = `pad ${state.target}/${PADS.length - 1}  ${Math.hypot(dx, dz).toFixed(0)} m  ` +
+      (Math.abs(rel) < 8 ? 'ahead' : `${Math.abs(rel).toFixed(0)}° ${rel > 0 ? 'right' : 'left'}`) +
+      (pad.h ? `  roof ${pad.h} m` : '');
+  }
+  hud.textContent =
+    `collective ${(state.collective * 100).toFixed(0)}%\n` +
+    `height     ${(state.y - floorAt(state.x, state.z)).toFixed(0)} m\n` +
+    `speed      ${(Math.hypot(state.vx, state.vz) * 3.6).toFixed(0)} km/h\n` +
+    `climb      ${state.vy.toFixed(1)} m/s\n` +
+    `time       ${state.time.toFixed(0)} s\n` +
+    target;
+  msg.textContent = state.crashed ? `${state.crashed}\nPress R to restart`
+    : !pad ? `All pads in ${state.time.toFixed(0)} s\nPress R to fly again`
+    : !state.time ? 'Hold W to lift off. Land softly on the orange pad.' : '';
+  renderer.render(scene, camera);
+});
+</script>
+</html>
